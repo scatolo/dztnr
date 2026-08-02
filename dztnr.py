@@ -81,6 +81,7 @@ TOTAL_TRACKS = 0
 FOUND_AND_UPDATED = 0
 NOT_FOUND = 0
 UNMATCHED_TRACKS = []
+SKIPPED = 0
 
 # Parse arguments
 description_text = "process command-line flags for sync"
@@ -120,6 +121,16 @@ parser.add_argument(
     type=int,
     help="limit to processing [NUM] artists from the start index",
 )
+parser.add_argument(
+    "--skip-starred",
+    action="store_true",
+    help="skip tracks already starred/favorited in Navidrome",
+)
+parser.add_argument(
+    "--skip-rated",
+    action="store_true",
+    help="skip tracks that already have a rating (>0) in Navidrome",
+)
 
 parser.add_argument(
     "-v", "--version", action="version", version=f"%(prog)s {__version__}"
@@ -132,6 +143,8 @@ ARTIST_IDs = args.artist if args.artist else []
 ALBUM_IDs = args.album if args.album else []
 START = args.start
 LIMIT = args.limit
+SKIP_STARRED = args.skip_starred
+SKIP_RATED = args.skip_rated
 
 logging.info(f"{BOLD}Version:{RESET} {LIGHT_YELLOW}dztnr v{__version__}{RESET}")
 
@@ -253,13 +266,30 @@ def process_album(album_id):
 
     album_info = response["subsonic-response"]["album"]
     album_artist = album_info["artist"]
-    tracks = [
-        (song["id"], album_artist, song["album"], song["title"])
-        for song in album_info.get("song", [])
-    ]
+    songs = album_info.get("song", [])
 
-    for track in tracks:
-        process_track(*track)
+    for song in songs:
+        track_id = song["id"]
+        track_title = song["title"]
+
+        starred = song.get("starred")
+        user_rating = song.get("userRating")
+
+        skip_reasons = []
+        if SKIP_STARRED and starred:
+            skip_reasons.append("starred")
+        if SKIP_RATED and user_rating and int(user_rating) > 0:
+            skip_reasons.append(f"rated ★:{user_rating}")
+
+        if skip_reasons:
+            logging.info(
+                f"    {LIGHT_YELLOW}skipping ({', '.join(skip_reasons)}):{RESET} {track_title}"
+            )
+            global SKIPPED
+            SKIPPED += 1
+            continue
+
+        process_track(track_id, album_artist, song["album"], track_title)
 
 
 def process_artist(artist_id):
@@ -380,18 +410,20 @@ else:
 # Display the results
 logging.info("")
 MATCH_PERCENTAGE = (FOUND_AND_UPDATED / TOTAL_TRACKS) * 100 if TOTAL_TRACKS != 0 else 0
-FORMATTED_MATCH_PERCENTAGE = round(MATCH_PERCENTAGE, 2)  # Rounding to 2 decimal places
+FORMATTED_MATCH_PERCENTAGE = round(MATCH_PERCENTAGE, 2)
 TOTAL_BLOCKS = 20
 
 color_found = LIGHT_GREEN if FOUND_AND_UPDATED == TOTAL_TRACKS else LIGHT_YELLOW
 color_found_white = LIGHT_GREEN if FOUND_AND_UPDATED == TOTAL_TRACKS else BOLD
 color_not_found = LIGHT_GREEN if NOT_FOUND == 0 else LIGHT_RED
-blocks_found = "█" * round(FOUND_AND_UPDATED * TOTAL_BLOCKS / TOTAL_TRACKS)
+if TOTAL_TRACKS > 0:
+    blocks_found = "█" * round(FOUND_AND_UPDATED * TOTAL_BLOCKS / TOTAL_TRACKS)
+else:
+    blocks_found = ""
 blocks_not_found = "█" * (TOTAL_BLOCKS - len(blocks_found))
 full_blocks_found = f"{color_found_white}{blocks_found}{RESET}"
 full_blocks_not_found = f"{color_not_found}{blocks_not_found}{RESET}"
 
-# Calculate elapsed time
 elapsed_time = time.time() - start_time
 hours, remainder = divmod(elapsed_time, 3600)
 minutes, seconds = divmod(remainder, 60)
@@ -401,12 +433,21 @@ if hours:
     parts.append(f"{int(hours)}h")
 if minutes:
     parts.append(f"{int(minutes)}m")
-if seconds or not parts:  # Show seconds if it's the only value, even if it's 0
+if seconds or not parts:
     parts.append(f"{int(seconds)}s")
 
 formatted_elapsed_time = " ".join(parts)
 
-# logging.info(f"Processing completed in {int(hours):02}:{int(minutes):02}:{int(seconds):02}")
-logging.info(
-    f"Tracks: {LIGHT_PURPLE}{TOTAL_TRACKS}{RESET} | Found: {color_found}{FOUND_AND_UPDATED}{RESET} |{full_blocks_found}{full_blocks_not_found}| Not Found: {color_not_found}{NOT_FOUND}{RESET} | Match: {color_found}{FORMATTED_MATCH_PERCENTAGE}%{RESET} | Time: {LIGHT_PURPLE}{formatted_elapsed_time}{RESET}"
+stat_line = (
+    f"Tracks: {LIGHT_PURPLE}{TOTAL_TRACKS}{RESET}"
 )
+if SKIPPED > 0:
+    stat_line += f" | Skipped: {LIGHT_YELLOW}{SKIPPED}{RESET}"
+stat_line += (
+    f" | Found: {color_found}{FOUND_AND_UPDATED}{RESET}"
+    f" |{full_blocks_found}{full_blocks_not_found}"
+    f"| Not Found: {color_not_found}{NOT_FOUND}{RESET}"
+    f" | Match: {color_found}{FORMATTED_MATCH_PERCENTAGE}%{RESET}"
+    f" | Time: {LIGHT_PURPLE}{formatted_elapsed_time}{RESET}"
+)
+logging.info(stat_line)

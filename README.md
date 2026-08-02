@@ -30,6 +30,7 @@ This script repurposes the star ratings in Navidrome by aligning them with Deeze
 - **Deezer Integration**: Uses the public Deezer Search API (`api.deezer.com/search`) — no API key or authentication needed.
 - **Navidrome Integration**: Updates track ratings in Navidrome based on Deezer's popularity rank.
 - **Flexible Processing**: Process specific artists, albums, or a range of artists or albums.
+- **Skip Existing**: Optionally skip tracks that are already starred (favorited) or already rated in Navidrome, preserving your manual curation.
 - **Preview Mode**: Run the script in preview mode to see changes without making any actual updates.
 - **Logging**: Detailed logging of the process, both in the console and to a file.
 - **Docker Support**: Pre-built image available on GitHub Container Registry (GHCR) with multi-arch support (amd64 + arm64).
@@ -194,6 +195,8 @@ python dztnr.py -p -l 1   # preview mode, first artist only
 | `-b` | `--album ID` | Process a specific album by Navidrome ID (repeatable) |
 | `-s` | `--start N` | Start processing from artist at index N (0-based) |
 | `-l` | `--limit N` | Process at most N artists from the start index |
+|      | `--skip-starred` | Skip tracks already starred/favorited in Navidrome |
+|      | `--skip-rated` | Skip tracks that already have a rating (>0) in Navidrome |
 | `-v` | `--version` | Print version and exit |
 
 ### Command Formats
@@ -233,6 +236,30 @@ python dztnr.py -s 10 -l 5
 ### Process Specific Albums
 ```console
 python dztnr.py -b <album_id_1> -b <album_id_2>
+```
+
+### Skip Already Starred or Rated Tracks
+
+Use these flags to preserve your manual ratings and favorites. Both flags can be combined.
+
+Skip tracks you've already favorited (starred):
+```console
+python dztnr.py --skip-starred
+```
+
+Skip tracks that already have a rating:
+```console
+python dztnr.py --skip-rated
+```
+
+Combine both to only process unrated, unstarred tracks:
+```console
+python dztnr.py --skip-starred --skip-rated
+```
+
+With preview and artist range:
+```console
+python dztnr.py -p --skip-starred --skip-rated -s 0 -l 20
 ```
 
 ## Resuming Interrupted Sessions
@@ -305,9 +332,17 @@ r:450000 → ★:3 | Song Title
 - `r:<number>` — Deezer rank (0–1,000,000+), or `??` if not found
 - `→ ★:<rating>` — Navidrome star rating assigned (0–5)
 
+When `--skip-starred` or `--skip-rated` is used:
+```
+skipping (starred): Song Title
+skipping (rated ★:4): Song Title
+skipping (starred, rated ★:3): Song Title
+```
+
 ### Terminal Output Colors
 
 - **Green** — Track matched and processed
+- **Yellow** — Track skipped (starred or already rated)
 - **Red** — Track not found on Deezer (`??`)
 
 Colors are terminal-only and stripped from log files.
