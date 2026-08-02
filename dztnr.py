@@ -70,8 +70,10 @@ init(autoreset=True)
 
 # Default flags
 PREVIEW = 0
+DEBUG = 0
 START = 0
 LIMIT = 0
+RECENTLIMIT = 0
 ARTIST_IDs = []
 ALBUM_IDs = []
 
@@ -133,6 +135,21 @@ parser.add_argument(
 )
 
 parser.add_argument(
+    "-d",
+    "--debug",
+    action="store_true",
+    help="toggles the debug information when running script ",
+)
+
+parser.add_argument(
+    "-rl",
+    "--recentlimit",
+    default=0,
+    type=int,
+    help="limit to processing [NUM] recently added albums",
+)
+
+parser.add_argument(
     "-v", "--version", action="version", version=f"%(prog)s {__version__}"
 )
 
@@ -145,12 +162,17 @@ START = args.start
 LIMIT = args.limit
 SKIP_STARRED = args.skip_starred
 SKIP_RATED = args.skip_rated
+RECENTLIMIT = args.recentlimit
 
 logging.info(f"{BOLD}Version:{RESET} {LIGHT_YELLOW}dztnr v{__version__}{RESET}")
 
 if args.preview:
     logging.info(f"{LIGHT_YELLOW}Preview mode, no changes will be made.{RESET}")
     PREVIEW = 1
+
+if args.debug:
+    logging.info(f"{LIGHT_YELLOW}Debug mode, additional information will be shown.{RESET}")
+    DEBUG = 1
 
 # Check if both ARTIST_ID and START/LIMIT are provided
 if ARTIST_IDs and (START != 0 or LIMIT != 0):
@@ -221,8 +243,11 @@ def process_track(track_id, artist_name, album, track_name):
         rank = data["data"][0].get("rank")
         if rank is None:
             return None
-        logging.info(f"      [DEBUG] url: {deezer_url}")
-        logging.info(f"      [DEBUG] rank: {rank}")
+        if DEBUG == 1:
+            logging.info(f" ")
+            logging.info(f"      [DEBUG] url: {deezer_url}")
+            logging.info(f"      [DEBUG] rank: {rank}")
+
         return int(rank)
 
     rank = get_deezer_rank(artist_name, track_name)
@@ -350,6 +375,11 @@ except ValueError as e:
     sys.exit(1)
 
 if ARTIST_IDs:
+
+    if DEBUG == 1:
+        logging.info(f" Entering ARTIST_IDs")
+        logging.info(f" ")
+
     for ARTIST_ID in ARTIST_IDs:
         url = f"{NAV_BASE_URL}/rest/getArtist?id={ARTIST_ID}&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
         data = fetch_data(url)
@@ -360,6 +390,11 @@ if ARTIST_IDs:
         process_artist(ARTIST_ID)
 
 elif ALBUM_IDs:
+
+    if DEBUG == 1:
+        logging.info(f" Entering ALBUM_IDs")
+        logging.info(f" ")
+
     for ALBUM_ID in ALBUM_IDs:
         url = f"{NAV_BASE_URL}/rest/getAlbum?id={ALBUM_ID}&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
         data = fetch_data(url)
@@ -370,6 +405,36 @@ elif ALBUM_IDs:
         logging.info("")
         logging.info(f"Artist: {LIGHT_PURPLE}{ARTIST_NAME}{RESET} ({ARTIST_ID})")
         logging.info(f"  Album: {LIGHT_YELLOW}{ALBUM_NAME}{RESET} ({ALBUM_ID})")
+        process_album(ALBUM_ID)
+
+elif RECENTLIMIT:
+    
+    if DEBUG == 1:
+        logging.info(f" Entering RECENTLIMIT")
+        logging.info(f" ")
+  
+    url = f"{NAV_BASE_URL}/rest/getAlbumList?type=newest&size={RECENTLIMIT}&offset=0&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
+    data = fetch_data(url)
+    
+    album_list = data.get('albumList', {}).get('album', [])
+
+    if isinstance(album_list, dict):
+        album_list = [album_list]
+
+    if DEBUG == 1:
+        logging.info(f"  AlbumList: {LIGHT_YELLOW}{album_list}{RESET}")
+
+    for album in album_list:
+        ALBUM_ID = album.get('id')
+        ALBUM_NAME = album.get('name')
+        logging.info("")
+        logging.info(f"  Album: {LIGHT_YELLOW}{ALBUM_NAME}{RESET} ({ALBUM_ID})")
+
+        if DEBUG == 1:
+            print(f"      [DEBUG] ID: {ALBUM_ID} ")
+            print(f"      [DEBUG] Created: {album.get('created')} ")
+            print(f"      [DEBUG] Songs: {album.get('songCount')} ")
+
         process_album(ALBUM_ID)
 
 else:
@@ -446,7 +511,7 @@ if SKIPPED > 0:
 stat_line += (
     f" | Found: {color_found}{FOUND_AND_UPDATED}{RESET}"
     f" |{full_blocks_found}{full_blocks_not_found}"
-    f"| Not Found: {color_not_found}{NOT_FOUND}{RESET}"
+    f" | Not Found: {color_not_found}{NOT_FOUND}{RESET}"
     f" | Match: {color_found}{FORMATTED_MATCH_PERCENTAGE}%{RESET}"
     f" | Time: {LIGHT_PURPLE}{formatted_elapsed_time}{RESET}"
 )

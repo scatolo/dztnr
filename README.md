@@ -197,6 +197,8 @@ python dztnr.py -p -l 1   # preview mode, first artist only
 | `-l` | `--limit N` | Process at most N artists from the start index |
 |      | `--skip-starred` | Skip tracks already starred/favorited in Navidrome |
 |      | `--skip-rated` | Skip tracks that already have a rating (>0) in Navidrome |
+| `-rl` | `--recentlimit` | Process at most N albums from the recently added |
+| `-d` | `--debug` | Shows additional information when running the script for debugging purposes |
 | `-v` | `--version` | Print version and exit |
 
 ### Command Formats
@@ -261,6 +263,18 @@ With preview and artist range:
 ```console
 python dztnr.py -p --skip-starred --skip-rated -s 0 -l 20
 ```
+
+### Proccess the N recently added albums
+
+```console
+python dztnr.py -rl <number of albums>
+```
+
+Process the 10 recently added albums
+```console
+python dztnr.py -rl 10
+```
+
 
 ## Resuming Interrupted Sessions
 
