@@ -122,6 +122,12 @@ parser.add_argument(
     help="limit to processing [NUM] artists from the start index",
 )
 parser.add_argument(
+    "--curve",
+    choices=["album", "artist"],
+    default=None,
+    help="grade track popularity relative to the most popular track of the album or artist on Deezer, instead of the absolute rank",
+)
+parser.add_argument(
     "--skip-starred",
     action="store_true",
     help="skip tracks already starred/favorited in Navidrome",
@@ -143,6 +149,7 @@ ARTIST_IDs = args.artist if args.artist else []
 ALBUM_IDs = args.album if args.album else []
 START = args.start
 LIMIT = args.limit
+CURVE = args.curve
 SKIP_STARRED = args.skip_starred
 SKIP_RATED = args.skip_rated
 
@@ -151,6 +158,11 @@ logging.info(f"{BOLD}Version:{RESET} {LIGHT_YELLOW}dztnr v{__version__}{RESET}")
 if args.preview:
     logging.info(f"{LIGHT_YELLOW}Preview mode, no changes will be made.{RESET}")
     PREVIEW = 1
+
+if CURVE:
+    logging.info(
+        f"{BOLD}Relative popularity grading:{RESET} {LIGHT_CYAN}--curve {CURVE}{RESET}"
+    )
 
 # Check if both ARTIST_ID and START/LIMIT are provided
 if ARTIST_IDs and (START != 0 or LIMIT != 0):
@@ -184,6 +196,21 @@ def url_encode(string):
     return urllib.parse.quote_plus(string)
 
 
+def fetch_deezer_json(url):
+    try:
+        response = requests.get(url)
+    except requests.exceptions.ConnectionError:
+        logging.error(f"{LIGHT_RED}Deezer Error: Unable to reach server.{RESET}")
+        sys.exit(1)
+    try:
+        return response.json()
+    except ValueError as e:
+        logging.error(
+            f"{LIGHT_RED}Deezer Error: Error decoding JSON from Deezer API: {e}{RESET}"
+        )
+        sys.exit(1)
+
+
 def get_rating_from_rank(rank):
     rank = int(rank)
     if rank < 10000:
@@ -200,7 +227,62 @@ def get_rating_from_rank(rank):
         return 5
 
 
-def process_track(track_id, artist_name, album, track_name):
+def get_rating_from_relative_rank(rank, max_rank):
+    rank = int(rank)
+    if rank <= 0 or max_rank is None or int(max_rank) <= 0:
+        return 0
+    ratio = rank / int(max_rank)
+    if ratio >= 0.80:
+        return 5
+    elif ratio >= 0.60:
+        return 4
+    elif ratio >= 0.40:
+        return 3
+    elif ratio >= 0.20:
+        return 2
+    else:
+        return 1
+
+
+def get_deezer_artist_top_rank(artist_name):
+    artist_url = f"https://api.deezer.com/search/artist?q={url_encode(artist_name)}"
+    logging.info(f"      [DEBUG] artist lookup url: {artist_url}")
+    data = fetch_deezer_json(artist_url)
+    time.sleep(0.2)
+    if not data.get("data"):
+        return None
+    artist_id = data["data"][0].get("id")
+    if artist_id is None:
+        return None
+    top_url = f"https://api.deezer.com/artist/{artist_id}/top?limit=100"
+    logging.info(f"      [DEBUG] artist top tracks url: {top_url}")
+    data = fetch_deezer_json(top_url)
+    time.sleep(0.2)
+    ranks = [track.get("rank") for track in data.get("data", []) if track.get("rank") is not None]
+    return max(ranks) if ranks else None
+
+
+def get_deezer_album_top_rank(artist_name, album_name):
+    search_url = (
+        f"https://api.deezer.com/search/album?q={url_encode(f'{artist_name} {album_name}')}"
+    )
+    logging.info(f"      [DEBUG] album lookup url: {search_url}")
+    data = fetch_deezer_json(search_url)
+    time.sleep(0.2)
+    if not data.get("data"):
+        return None
+    album_id = data["data"][0].get("id")
+    if album_id is None:
+        return None
+    tracks_url = f"https://api.deezer.com/album/{album_id}/tracks"
+    logging.info(f"      [DEBUG] album tracks url: {tracks_url}")
+    data = fetch_deezer_json(tracks_url)
+    time.sleep(0.2)
+    ranks = [track.get("rank") for track in data.get("data", []) if track.get("rank") is not None]
+    return max(ranks) if ranks else None
+
+
+def process_track(track_id, artist_name, album, track_name, max_rank=None):
     def get_deezer_rank(artist, track):
         encoded_query = url_encode(f"{artist}+{track}")
         deezer_url = f"https://api.deezer.com/search?q={encoded_query}"
@@ -229,7 +311,10 @@ def process_track(track_id, artist_name, album, track_name):
     time.sleep(0.2)
 
     if rank is not None:
-        rating = get_rating_from_rank(rank)
+        if max_rank:
+            rating = get_rating_from_relative_rank(rank, max_rank)
+        else:
+            rating = get_rating_from_rank(rank)
         rank_str = f"{rank} " if 0 <= rank <= 9 else str(rank)
         message = f"    r:{LIGHT_CYAN}{rank_str}{RESET} → ★:{LIGHT_BLUE}{rating}{RESET} | {LIGHT_GREEN}{track_name}{RESET}"
         logging.info(message)
@@ -260,13 +345,36 @@ def process_track(track_id, artist_name, album, track_name):
     TOTAL_TRACKS += 1
 
 
-def process_album(album_id):
+def process_album(album_id, max_rank=None):
     nav_url = f"{NAV_BASE_URL}/rest/getAlbum?id={album_id}&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
     response = requests.get(nav_url).json()
 
     album_info = response["subsonic-response"]["album"]
     album_artist = album_info["artist"]
     songs = album_info.get("song", [])
+
+    if CURVE == "album":
+        album_top_rank = get_deezer_album_top_rank(album_artist, album_info["name"])
+        if album_top_rank is not None:
+            max_rank = album_top_rank
+            logging.info(
+                f"      {LIGHT_CYAN}Relative grading:{RESET} album top track rank = {LIGHT_YELLOW}{max_rank}{RESET}"
+            )
+        else:
+            logging.warning(
+                f"      {LIGHT_YELLOW}Relative grading: could not resolve album reference on Deezer, falling back to absolute rank{RESET}"
+            )
+    elif CURVE == "artist" and max_rank is None:
+        artist_top_rank = get_deezer_artist_top_rank(album_artist)
+        if artist_top_rank is not None:
+            max_rank = artist_top_rank
+            logging.info(
+                f"      {LIGHT_CYAN}Relative grading:{RESET} artist top track rank = {LIGHT_YELLOW}{max_rank}{RESET}"
+            )
+        else:
+            logging.warning(
+                f"      {LIGHT_YELLOW}Relative grading: could not resolve artist reference on Deezer, falling back to absolute rank{RESET}"
+            )
 
     for song in songs:
         track_id = song["id"]
@@ -289,21 +397,35 @@ def process_album(album_id):
             SKIPPED += 1
             continue
 
-        process_track(track_id, album_artist, song["album"], track_title)
+        process_track(track_id, album_artist, song["album"], track_title, max_rank)
 
 
 def process_artist(artist_id):
     nav_url = f"{NAV_BASE_URL}/rest/getArtist?id={artist_id}&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
     response = requests.get(nav_url).json()
 
+    artist_name = response["subsonic-response"]["artist"]["name"]
     albums = [
         (album["id"], album["name"])
         for album in response["subsonic-response"]["artist"].get("album", [])
     ]
 
+    max_rank = None
+    if CURVE == "artist":
+        artist_top_rank = get_deezer_artist_top_rank(artist_name)
+        if artist_top_rank is not None:
+            max_rank = artist_top_rank
+            logging.info(
+                f"  {LIGHT_CYAN}Relative grading:{RESET} artist top track rank = {LIGHT_YELLOW}{max_rank}{RESET}"
+            )
+        else:
+            logging.warning(
+                f"  {LIGHT_YELLOW}Relative grading: could not resolve artist reference on Deezer, falling back to absolute rank{RESET}"
+            )
+
     for album_id, album_name in albums:
         logging.info(f"  Album: {LIGHT_YELLOW}{album_name}{RESET} ({album_id})")
-        process_album(album_id)
+        process_album(album_id, max_rank)
 
 
 def fetch_data(url):

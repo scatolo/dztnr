@@ -1,6 +1,6 @@
 # Deezer Rank to Navidrome Ratings (dztnr)
 
-This script repurposes the star ratings in Navidrome by aligning them with Deezer's track rank. It fetches the Deezer popularity rank (0–1,000,000+) for each track via the public search API and maps it to a 1–5 star rating. Higher rank = more popular on Deezer. **No API key is required** — the Deezer API is completely open.
+This script repurposes the star ratings in Navidrome by aligning them with Deezer's track rank. It fetches the Deezer popularity rank (0–1,000,000+) for each track via the public search API and maps it to a 1–5 star rating. Higher rank = more popular on Deezer. Optionally, ratings can be graded relative to the most popular track of the artist or album (`--curve`), which is more meaningful for niche libraries. **No API key is required** — the Deezer API is completely open.
 
 > **This is a fork of [krestaino/sptnr](https://github.com/krestaino/sptnr) by Kevin Restaino**, which originally used Spotify's popularity score. This fork replaces Spotify with Deezer's public API, removing the need for OAuth, client secrets, or any authentication.
 
@@ -19,16 +19,18 @@ This script repurposes the star ratings in Navidrome by aligning them with Deeze
 9. [Resuming Interrupted Sessions](#resuming-interrupted-sessions)
 10. [Managing Docker Containers](#managing-docker-containers)
 11. [Mapping Deezer Rank to Navidrome Ratings](#mapping-deezer-rank-to-navidrome-ratings)
-12. [Estimated Processing Times](#estimated-processing-times)
-13. [Importance of Accurate Metadata for Track Lookup](#importance-of-accurate-metadata-for-track-lookup)
-14. [Logs](#logs)
-15. [CI/CD (GitHub Actions)](#cicd-github-actions)
-16. [Credits](#credits)
+12. [Relative Popularity Grading (`--curve`)](#relative-popularity-grading--curve)
+13. [Estimated Processing Times](#estimated-processing-times)
+14. [Importance of Accurate Metadata for Track Lookup](#importance-of-accurate-metadata-for-track-lookup)
+15. [Logs](#logs)
+16. [CI/CD (GitHub Actions)](#cicd-github-actions)
+17. [Credits](#credits)
 
 ## Features
 
 - **Deezer Integration**: Uses the public Deezer Search API (`api.deezer.com/search`) — no API key or authentication needed.
 - **Navidrome Integration**: Updates track ratings in Navidrome based on Deezer's popularity rank.
+- **Relative Popularity Grading**: `--curve album|artist` grades each track against the most popular track of its album or artist on Deezer, instead of the absolute global rank — ideal for niche libraries.
 - **Flexible Processing**: Process specific artists, albums, or a range of artists or albums.
 - **Skip Existing**: Optionally skip tracks that are already starred (favorited) or already rated in Navidrome, preserving your manual curation.
 - **Preview Mode**: Run the script in preview mode to see changes without making any actual updates.
@@ -84,6 +86,7 @@ docker run -t --rm \
 This is a fork of [krestaino/sptnr](https://github.com/krestaino/sptnr). The main changes are:
 - **Deezer** instead of Spotify — no OAuth, no client ID/secret, no API key
 - Rating based on Deezer rank instead of Spotify popularity
+- Optional relative popularity grading (`--curve album|artist`)
 - Rate limiting at 0.2s per API call
 - Pre-built images published to GHCR via GitHub Actions
 
@@ -195,6 +198,8 @@ python dztnr.py -p -l 1   # preview mode, first artist only
 | `-b` | `--album ID` | Process a specific album by Navidrome ID (repeatable) |
 | `-s` | `--start N` | Start processing from artist at index N (0-based) |
 | `-l` | `--limit N` | Process at most N artists from the start index |
+|      | `--curve album` | Grade tracks relative to the album's most popular track on Deezer |
+|      | `--curve artist` | Grade tracks relative to the artist's most popular track on Deezer |
 |      | `--skip-starred` | Skip tracks already starred/favorited in Navidrome |
 |      | `--skip-rated` | Skip tracks that already have a rating (>0) in Navidrome |
 | `-v` | `--version` | Print version and exit |
@@ -300,6 +305,46 @@ The script translates Deezer's popularity rank into Navidrome's 5-star rating sy
 | 300,000 – 599,999  | 3      | Popular            |
 | 600,000 – 849,999  | 4      | Very popular       |
 | 850,000+           | 5      | Globally known     |
+
+> With `--curve`, this absolute mapping is replaced by the relative grading described below.
+
+## Relative Popularity Grading (`--curve`)
+
+Absolute ranks are global: in niche or low-popularity libraries, most tracks end up with 1–2 stars. With `--curve`, each track is graded against the **most popular track of the same scope on Deezer** instead of the absolute global rank, so the reference is always the artist's or album's own biggest hit:
+
+- `--curve artist` — reference is the artist's most popular track on Deezer. Resolved once per artist, applied to all of their albums.
+- `--curve album` — reference is the most popular track of the album on Deezer. Resolved once per album.
+
+### Rating formula
+
+`ratio = track rank / reference rank`, mapped to stars as follows:
+
+| Ratio              | Rating |
+| ------------------ | ------ |
+| ≥ 0.80             | 5      |
+| 0.60 – 0.79        | 4      |
+| 0.40 – 0.59        | 3      |
+| 0.20 – 0.39        | 2      |
+| > 0 and < 0.20     | 1      |
+| 0                  | 0      |
+
+The most popular track of the artist/album always gets 5 stars. Any matched track keeps at least 1 star (0 is reserved for unmatched tracks).
+
+### How the reference is resolved
+
+- **Artist**: `https://api.deezer.com/search/artist?q=<artist>` → first match → `https://api.deezer.com/artist/<id>/top?limit=100`; the highest `rank` among the top tracks is the reference.
+- **Album**: `https://api.deezer.com/search/album?q=<artist> <album>` → first match → `https://api.deezer.com/album/<id>/tracks`; the highest `rank` among the tracks is the reference.
+
+These lookups add 2 extra API calls per artist (or per album) and are subject to the same 0.2s rate limiting. If the reference cannot be resolved (no match on Deezer, missing rank data), the script **falls back to absolute grading** for that artist/album and logs a warning.
+
+### Examples
+
+```console
+python dztnr.py --curve artist
+python dztnr.py --curve artist -a <navidrome_artist_id>
+python dztnr.py --curve album -b <album_id_1> -b <album_id_2>
+python dztnr.py -p --curve artist -s 0 -l 20
+```
 
 ## Estimated Processing Times
 
