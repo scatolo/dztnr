@@ -72,6 +72,7 @@ init(autoreset=True)
 PREVIEW = 0
 START = 0
 LIMIT = 0
+RECENT = 0
 ARTIST_IDs = []
 ALBUM_IDs = []
 
@@ -122,6 +123,12 @@ parser.add_argument(
     help="limit to processing [NUM] artists from the start index",
 )
 parser.add_argument(
+    "--recent",
+    default=0,
+    type=int,
+    help="process the [NUM] most recently added albums",
+)
+parser.add_argument(
     "--curve",
     choices=["album", "artist"],
     default=None,
@@ -137,6 +144,12 @@ parser.add_argument(
     action="store_true",
     help="skip tracks that already have a rating (>0) in Navidrome",
 )
+parser.add_argument(
+    "-d",
+    "--debug",
+    action="store_true",
+    help="show additional debugging information (Deezer URLs, ranks, etc.)",
+)
 
 parser.add_argument(
     "-v", "--version", action="version", version=f"%(prog)s {__version__}"
@@ -149,9 +162,13 @@ ARTIST_IDs = args.artist if args.artist else []
 ALBUM_IDs = args.album if args.album else []
 START = args.start
 LIMIT = args.limit
+RECENT = args.recent
 CURVE = args.curve
 SKIP_STARRED = args.skip_starred
 SKIP_RATED = args.skip_rated
+
+if args.debug:
+    logging.getLogger().setLevel(logging.DEBUG)
 
 logging.info(f"{BOLD}Version:{RESET} {LIGHT_YELLOW}dztnr v{__version__}{RESET}")
 
@@ -170,6 +187,12 @@ if ARTIST_IDs and (START != 0 or LIMIT != 0):
     LIMIT = 0
     logging.info(
         f"{LIGHT_YELLOW}Warning: The --artist flag overrides --start and --limit. Ignoring these settings.{RESET}"
+    )
+
+if (ARTIST_IDs or ALBUM_IDs) and RECENT:
+    RECENT = 0
+    logging.info(
+        f"{LIGHT_YELLOW}Warning: The --artist/--album flags override --recent. Ignoring these settings.{RESET}"
     )
 
 if not args.preview:
@@ -246,7 +269,7 @@ def get_rating_from_relative_rank(rank, max_rank):
 
 def get_deezer_artist_top_rank(artist_name):
     artist_url = f"https://api.deezer.com/search/artist?q={url_encode(artist_name)}"
-    logging.info(f"      [DEBUG] artist lookup url: {artist_url}")
+    logging.debug(f"      [DEBUG] artist lookup url: {artist_url}")
     data = fetch_deezer_json(artist_url)
     time.sleep(0.2)
     if not data.get("data"):
@@ -255,7 +278,7 @@ def get_deezer_artist_top_rank(artist_name):
     if artist_id is None:
         return None
     top_url = f"https://api.deezer.com/artist/{artist_id}/top?limit=100"
-    logging.info(f"      [DEBUG] artist top tracks url: {top_url}")
+    logging.debug(f"      [DEBUG] artist top tracks url: {top_url}")
     data = fetch_deezer_json(top_url)
     time.sleep(0.2)
     ranks = [track.get("rank") for track in data.get("data", []) if track.get("rank") is not None]
@@ -266,7 +289,7 @@ def get_deezer_album_top_rank(artist_name, album_name):
     search_url = (
         f"https://api.deezer.com/search/album?q={url_encode(f'{artist_name} {album_name}')}"
     )
-    logging.info(f"      [DEBUG] album lookup url: {search_url}")
+    logging.debug(f"      [DEBUG] album lookup url: {search_url}")
     data = fetch_deezer_json(search_url)
     time.sleep(0.2)
     if not data.get("data"):
@@ -275,7 +298,7 @@ def get_deezer_album_top_rank(artist_name, album_name):
     if album_id is None:
         return None
     tracks_url = f"https://api.deezer.com/album/{album_id}/tracks"
-    logging.info(f"      [DEBUG] album tracks url: {tracks_url}")
+    logging.debug(f"      [DEBUG] album tracks url: {tracks_url}")
     data = fetch_deezer_json(tracks_url)
     time.sleep(0.2)
     ranks = [track.get("rank") for track in data.get("data", []) if track.get("rank") is not None]
@@ -303,8 +326,8 @@ def process_track(track_id, artist_name, album, track_name, max_rank=None):
         rank = data["data"][0].get("rank")
         if rank is None:
             return None
-        logging.info(f"      [DEBUG] url: {deezer_url}")
-        logging.info(f"      [DEBUG] rank: {rank}")
+        logging.debug(f"      [DEBUG] url: {deezer_url}")
+        logging.debug(f"      [DEBUG] rank: {rank}")
         return int(rank)
 
     rank = get_deezer_rank(artist_name, track_name)
@@ -491,6 +514,31 @@ elif ALBUM_IDs:
 
         logging.info("")
         logging.info(f"Artist: {LIGHT_PURPLE}{ARTIST_NAME}{RESET} ({ARTIST_ID})")
+        logging.info(f"  Album: {LIGHT_YELLOW}{ALBUM_NAME}{RESET} ({ALBUM_ID})")
+        process_album(ALBUM_ID)
+
+elif RECENT:
+    url = f"{NAV_BASE_URL}/rest/getAlbumList?type=newest&size={RECENT}&offset=0&u={NAV_USER}&p=enc:{HEX_ENCODED_PASS}&v=1.12.0&c=deezer_sync&f=json"
+    data = fetch_data(url)
+
+    album_list = data.get("albumList", {}).get("album", [])
+    if isinstance(album_list, dict):
+        album_list = [album_list]
+
+    total_count = len(album_list)
+    if total_count == 0:
+        logging.warning(
+            f"{LIGHT_YELLOW}No recently added albums found to process.{RESET}"
+        )
+
+    logging.info(f"Total albums to process: {LIGHT_GREEN}{total_count}{RESET}")
+
+    for ALBUM_ID, ALBUM_NAME in tqdm(
+        ((album["id"], album["name"]) for album in album_list),
+        total=total_count,
+        leave=False,
+    ):
+        logging.info("")
         logging.info(f"  Album: {LIGHT_YELLOW}{ALBUM_NAME}{RESET} ({ALBUM_ID})")
         process_album(ALBUM_ID)
 

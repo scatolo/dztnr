@@ -198,6 +198,8 @@ python dztnr.py -p -l 1   # preview mode, first artist only
 | `-b` | `--album ID` | Process a specific album by Navidrome ID (repeatable) |
 | `-s` | `--start N` | Start processing from artist at index N (0-based) |
 | `-l` | `--limit N` | Process at most N artists from the start index |
+|      | `--recent N` | Process the N most recently added albums |
+| `-d` | `--debug` | Show additional debugging information (Deezer URLs, ranks, etc.) |
 |      | `--curve album` | Grade tracks relative to the album's most popular track on Deezer |
 |      | `--curve artist` | Grade tracks relative to the artist's most popular track on Deezer |
 |      | `--skip-starred` | Skip tracks already starred/favorited in Navidrome |
@@ -241,6 +243,25 @@ python dztnr.py -s 10 -l 5
 ### Process Specific Albums
 ```console
 python dztnr.py -b <album_id_1> -b <album_id_2>
+```
+
+### Process the N Most Recently Added Albums
+
+Process only the albums most recently added to Navidrome:
+```console
+python dztnr.py --recent 10
+```
+
+### Debugging
+
+Show additional debugging information (Deezer lookup URLs, ranks, etc.):
+```console
+python dztnr.py -d
+```
+
+The debug flag can be combined with any other option:
+```console
+python dztnr.py --recent 10 -d
 ```
 
 ### Skip Already Starred or Rated Tracks
